@@ -1,0 +1,36 @@
+{
+  "name": "roxy-monorepo",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Roxy — Open-source MCP Hub with Code Mode",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/roxy-tools/roxy.git"
+  },
+  "homepage": "https://github.com/roxy-tools/roxy#readme",
+  "bugs": {
+    "url": "https://github.com/roxy-tools/roxy/issues"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build -w @roxy/catalog && npm run build -w @roxy/core && npm run build -w @roxy/web && npm run build -w roxy-mcp",
+    "dev": "concurrently -n server,web -c cyan,magenta \"npm run dev -w roxy-mcp\" \"npm run dev -w @roxy/web\"",
+    "start": "npm run start -w roxy-mcp",
+    "test": "vitest run",
+    "typecheck": "npm run typecheck --ws --if-present"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "concurrently": "^9.1.2",
+    "tsup": "^8.4.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "vitest": "^5.1.0"
+  }
+}

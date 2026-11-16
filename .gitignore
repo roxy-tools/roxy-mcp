@@ -1,0 +1,14 @@
+node_modules/
+dist/
+build/
+.roxy/
+.playwright-mcp/
+*.tsbuildinfo
+*.db
+*.db-wal
+*.db-shm
+*.log
+.DS_Store
+.env
+.env.*
+!.env.example

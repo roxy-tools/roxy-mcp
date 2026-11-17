@@ -1,6 +1,6 @@
 {
   "name": "roxy-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Roxy — Local Open-Source MCP Hub with Code Mode",
   "license": "MIT",
   "repository": {
@@ -30,11 +30,18 @@
     "roxy-mcp": "./dist/bin.js"
   },
   "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "files": [
-    "dist"
+    "dist",
+    "README.md",
+    "LICENSE"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsup && node scripts/copy-web.mjs",
+    "prepack": "npm run build --prefix ../..",
     "dev": "tsx watch src/bin.ts --no-open",
     "start": "node dist/bin.js",
     "typecheck": "tsc --noEmit"

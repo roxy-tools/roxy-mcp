@@ -195,13 +195,27 @@ export interface ExecuteCodeOptions {
   onSubCall?: (subCall: ExecuteSubCall) => void;
 }
 
+const MIN_EXEC_TIMEOUT_MS = 1_000;
+const MAX_EXEC_TIMEOUT_MS = 120_000;
+const DEFAULT_EXEC_TIMEOUT_MS = 60_000;
+
+export function clampExecutionTimeoutMs(raw: unknown): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) {
+    return DEFAULT_EXEC_TIMEOUT_MS;
+  }
+  return Math.min(
+    MAX_EXEC_TIMEOUT_MS,
+    Math.max(MIN_EXEC_TIMEOUT_MS, Math.floor(raw))
+  );
+}
+
 export async function executeCodeInSandbox(
   provider: ToolProvider,
   code: string,
   options: ExecuteCodeOptions = {}
 ): Promise<ExecuteCodeResult> {
   const startedAt = Date.now();
-  const timeoutMs = options.timeoutMs ?? 60_000;
+  const timeoutMs = clampExecutionTimeoutMs(options.timeoutMs);
   const workspaceId = options.workspaceId ?? "default";
   const deadline = startedAt + timeoutMs;
 

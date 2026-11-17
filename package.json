@@ -1,7 +1,7 @@
 {
   "name": "roxy-monorepo",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Roxy — Open-source MCP Hub with Code Mode",
   "license": "MIT",
   "repository": {
@@ -23,7 +23,8 @@
     "dev": "concurrently -n server,web -c cyan,magenta \"npm run dev -w roxy-mcp\" \"npm run dev -w @roxy/web\"",
     "start": "npm run start -w roxy-mcp",
     "test": "vitest run",
-    "typecheck": "npm run typecheck --ws --if-present"
+    "typecheck": "npm run typecheck --ws --if-present",
+    "release:npm": "npm publish -w roxy-mcp --access public"
   },
   "devDependencies": {
     "@types/node": "^22.13.0",

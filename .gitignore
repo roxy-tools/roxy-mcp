@@ -4,6 +4,9 @@ build/
 .roxy/
 .playwright-mcp/
 *.tsbuildinfo
+*.tgz
+packages/cli/README.md
+packages/cli/LICENSE
 *.db
 *.db-wal
 *.db-shm

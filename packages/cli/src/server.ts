@@ -7,6 +7,7 @@ import express, { type Request, type Response } from "express";
 import {
   McpHubManager,
   buildServerInputFromRegistryOption,
+  clampExecutionTimeoutMs,
   connectClientAppToRoxy,
   resolveSelectedClientEntries,
   scanLocalClientConfigs,
@@ -136,12 +137,19 @@ export async function startRoxyServer(
     const state = typeof req.query.state === "string" ? req.query.state : "";
     const oauthErr =
       typeof req.query.error === "string" ? req.query.error : "";
+    const targetOrigin = new URL(manager.getPublicBaseUrl()).origin;
 
     if (oauthErr) {
       res
         .status(400)
         .type("html")
-        .send(renderOAuthHtml(false, `Authorization denied: ${oauthErr}`));
+        .send(
+          renderOAuthHtml(
+            false,
+            `Authorization denied: ${oauthErr}`,
+            targetOrigin
+          )
+        );
       return;
     }
 
@@ -149,7 +157,13 @@ export async function startRoxyServer(
       res
         .status(400)
         .type("html")
-        .send(renderOAuthHtml(false, "Missing code or state parameter."));
+        .send(
+          renderOAuthHtml(
+            false,
+            "Missing code or state parameter.",
+            targetOrigin
+          )
+        );
       return;
     }
 
@@ -161,12 +175,16 @@ export async function startRoxyServer(
         .send(
           renderOAuthHtml(
             true,
-            `Connected to ${serverState.name} (${serverState.toolCount} tools discovered).`
+            `Connected to ${serverState.name} (${serverState.toolCount} tools discovered).`,
+            targetOrigin
           )
         );
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      res.status(500).type("html").send(renderOAuthHtml(false, msg));
+      res
+        .status(500)
+        .type("html")
+        .send(renderOAuthHtml(false, msg, targetOrigin));
     }
   });
 
@@ -433,8 +451,7 @@ export async function startRoxyServer(
   app.post("/api/playground/execute", async (req: Request, res: Response) => {
     try {
       const code = typeof req.body?.code === "string" ? req.body.code : "";
-      const timeoutMs =
-        typeof req.body?.timeoutMs === "number" ? req.body.timeoutMs : 60_000;
+      const timeoutMs = clampExecutionTimeoutMs(req.body?.timeoutMs);
       const result = await manager.executeCode(code, "playground", timeoutMs);
       res.json(result);
     } catch (err: unknown) {
@@ -572,9 +589,14 @@ function escapeHtml(text: string): string {
     .replace(/"/g, "&quot;");
 }
 
-function renderOAuthHtml(ok: boolean, message: string): string {
+function renderOAuthHtml(
+  ok: boolean,
+  message: string,
+  targetOrigin: string
+): string {
   const color = ok ? "#10b981" : "#f43f5e";
   const title = ok ? "Authorization Complete" : "Authorization Failed";
+  const serializedOrigin = JSON.stringify(targetOrigin);
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -628,7 +650,7 @@ function renderOAuthHtml(ok: boolean, message: string): string {
   </div>
   <script>
     if (window.opener) {
-      window.opener.postMessage({ type: "roxy-oauth-complete", ok: ${ok} }, "*");
+      window.opener.postMessage({ type: "roxy-oauth-complete", ok: ${ok} }, ${serializedOrigin});
       if (${ok}) {
         setTimeout(() => window.close(), 1200);
       }

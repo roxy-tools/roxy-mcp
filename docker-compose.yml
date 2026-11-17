@@ -3,7 +3,7 @@ services:
     build: .
     container_name: roxy-mcp-hub
     ports:
-      - "4123:4123"
+      - "127.0.0.1:4123:4123"
     environment:
       - ROXY_HOST=0.0.0.0
       - ROXY_PORT=4123

@@ -133,9 +133,21 @@ export function App() {
     return () => es.close();
   }, [refreshServersAndInfo]);
 
-  // Listen for OAuth popup completion postMessage
+  // Listen for OAuth popup completion postMessage (pinned to local origin)
   useEffect(() => {
     const handler = (event: MessageEvent) => {
+      try {
+        const parsed = new URL(event.origin);
+        const isLocal =
+          event.origin === window.location.origin ||
+          parsed.hostname === "localhost" ||
+          parsed.hostname === "127.0.0.1" ||
+          parsed.hostname === "[::1]";
+        if (!isLocal) return;
+      } catch {
+        return;
+      }
+
       if (event.data?.type === "roxy-oauth-complete") {
         void refreshServersAndInfo();
         if (event.data.ok) {

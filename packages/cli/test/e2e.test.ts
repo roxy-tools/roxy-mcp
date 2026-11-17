@@ -14,6 +14,7 @@ import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
+import { clampExecutionTimeoutMs } from "@roxy/core";
 import { startRoxyServer, type RunningRoxyServer } from "../src/server.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -605,5 +606,39 @@ describe("Roxy MCP Hub & Code Mode Gateway E2E", () => {
     expect(installed.server.namespace).toBe("registry-cloud");
     expect(installed.server.status).toBe("connected");
     expect(installed.server.toolCount).toBe(1);
+  });
+
+  it("clamps playground timeoutMs bounds and pins OAuth callback postMessage origin", async () => {
+    expect(clampExecutionTimeoutMs(undefined)).toBe(60_000);
+    expect(clampExecutionTimeoutMs(Number.NaN)).toBe(60_000);
+    expect(clampExecutionTimeoutMs(Number.POSITIVE_INFINITY)).toBe(60_000);
+    expect(clampExecutionTimeoutMs(-500)).toBe(1_000);
+    expect(clampExecutionTimeoutMs(999_999_999)).toBe(120_000);
+
+    // Playground execute with extreme timeoutMs still succeeds safely
+    const execRes = await fetch(`${roxy.baseUrl}/api/playground/execute`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: "return 2 + 2;",
+        timeoutMs: 999_999_999,
+      }),
+    });
+    expect(execRes.status).toBe(200);
+    const execBody = (await execRes.json()) as { ok: boolean; result: number };
+    expect(execBody).toEqual({
+      ok: true,
+      result: 4,
+      logs: [],
+      durationMs: expect.any(Number),
+      toolCalls: [],
+    });
+
+    // OAuth callback HTML pins postMessage to Roxy's origin instead of "*"
+    const cbRes = await fetch(`${roxy.baseUrl}/oauth/callback?error=access_denied`);
+    const cbHtml = await cbRes.text();
+    const expectedOrigin = new URL(roxy.baseUrl).origin;
+    expect(cbHtml).toContain(JSON.stringify(expectedOrigin));
+    expect(cbHtml).not.toContain('postMessage({ type: "roxy-oauth-complete", ok: false }, "*")');
   });
 });

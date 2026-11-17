@@ -29,8 +29,11 @@ Roxy replaces hundreds of verbose tool schemas with **just 2 lightweight Code Mo
 - **Code Mode Engine (QuickJS WASM Sandbox)**:
   - `search({ query, namespace })` — Searches enabled tools across all connected MCPs and returns compact **TypeScript signatures** generated automatically from JSON Schema.
   - `execute({ code })` — Runs LLM-written JavaScript in a confined QuickJS WASM sandbox (`64MB` memory cap, CPU interrupt timeout, zero filesystem/env access) with `await tools.<namespace>.<tool>(args)` and `Promise.allSettled` concurrency.
-- **1-Click MCP Library**: Install curated MCPs (Memory, Context7, Playwright, GitHub, Linear, Notion, Supabase, Sentry, Vercel, Brave Search, Postgres, Slack, Filesystem, Fetch, Git, Time, etc.) in one click.
-- **Custom MCPs & `mcpServers` JSON Import**: Add any custom `stdio`, `streamable-http`, or `sse` MCP server, or paste an existing `mcpServers` JSON block from Claude Desktop / Cursor.
+- **Official MCP Registry Store (`registry.modelcontextprotocol.io`)**:
+  - Live-search, filter with quick-topic chips, and install thousands of remote (`streamable-http` / `sse`) and local (`npx` / `uvx` / `docker`) MCP servers directly from the Official MCP Registry.
+- **Auto-Detect Local AI Apps & 1-Click Setup**:
+  - Automatically scans existing MCP configs on disk (**OpenCode**, **Cursor**, **Claude Code**, **Claude Desktop**, **Windsurf**, and **VS Code**) to import your servers & credentials into Roxy in one click, and writes Roxy's `/mcp` URL back into your apps with automatic `.roxy.bak` backups.
+- **Custom MCPs & `mcpServers` JSON Import**: Add any custom `stdio`, `streamable-http`, or `sse` MCP server, or paste an existing `mcpServers` JSON block.
 - **Built-in Upstream Auth Vault**:
   - **Environment Variables** for `stdio` subprocesses
   - **Bearer Token / API Key & Custom Headers** for remote HTTP/SSE MCPs
@@ -122,6 +125,6 @@ claude mcp add --transport http roxy http://localhost:4123/mcp
 
 ## Contributing & License
 
-Contributions and PRs for new 1-click MCP catalog entries are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
+Contributions and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Licensed under the [MIT License](LICENSE).

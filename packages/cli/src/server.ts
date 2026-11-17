@@ -4,8 +4,19 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import cors from "cors";
 import express, { type Request, type Response } from "express";
-import { CATALOG_CATEGORIES, ROXY_CATALOG } from "@roxy/catalog";
-import { McpHubManager, type RoxyEvent } from "@roxy/core";
+import {
+  McpHubManager,
+  buildServerInputFromRegistryOption,
+  connectClientAppToRoxy,
+  resolveSelectedClientEntries,
+  scanLocalClientConfigs,
+  searchOfficialMcpRegistry,
+  type ClientConfigScanOptions,
+  type McpServerState,
+  type RegistryServerItem,
+  type RoxyEvent,
+  type SupportedClientId,
+} from "@roxy/core";
 import { mountMcpGatewayRoutes } from "./mcp-gateway.js";
 
 export interface StartRoxyServerOptions {
@@ -15,6 +26,8 @@ export interface StartRoxyServerOptions {
   publicBaseUrl?: string;
   secretKey?: string;
   autoConnect?: boolean;
+  clientScanOptions?: ClientConfigScanOptions;
+  registryBaseUrl?: string;
 }
 
 export interface RunningRoxyServer {
@@ -167,7 +180,7 @@ export async function startRoxyServer(
 
     res.json({
       name: "Roxy",
-      version: "0.1.0",
+      version: "0.2.0",
       edition: "open-source-local",
       baseUrl,
       mcpUrl: `${baseUrl}/mcp`,
@@ -183,12 +196,141 @@ export async function startRoxyServer(
     });
   });
 
-  app.get("/api/catalog", (_req: Request, res: Response) => {
-    res.json({
-      items: ROXY_CATALOG,
-      categories: CATALOG_CATEGORIES,
-      binaries: manager.checkBinaries(),
-    });
+  // --- Official MCP Registry Endpoints ---
+
+  app.get("/api/registry/search", async (req: Request, res: Response) => {
+    try {
+      const query =
+        typeof req.query.query === "string" ? req.query.query : undefined;
+      const cursor =
+        typeof req.query.cursor === "string" ? req.query.cursor : undefined;
+      const limit =
+        typeof req.query.limit === "string"
+          ? Math.min(50, Math.max(1, Number(req.query.limit) || 24))
+          : 24;
+
+      const result = await searchOfficialMcpRegistry({
+        query,
+        cursor,
+        limit,
+        registryBaseUrl: options.registryBaseUrl,
+      });
+      res.json(result);
+    } catch (err: unknown) {
+      res.status(502).json({ error: errorMessage(err) });
+    }
+  });
+
+  app.post("/api/registry/install", async (req: Request, res: Response) => {
+    try {
+      const { item, optionId, fieldValues, namespace } = req.body ?? {};
+      if (!item || typeof item !== "object") {
+        res.status(400).json({ error: "Missing registry server item" });
+        return;
+      }
+      const createInput = buildServerInputFromRegistryOption(
+        item as RegistryServerItem,
+        typeof optionId === "string" ? optionId : "",
+        (fieldValues as Record<string, string>) ?? {},
+        typeof namespace === "string" ? namespace : undefined
+      );
+      const state = await manager.addServer(createInput);
+      res.status(201).json({ server: state });
+    } catch (err: unknown) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  // --- Local AI Client Auto-Detection & Connect Endpoints ---
+
+  app.get("/api/clients/scan", (_req: Request, res: Response) => {
+    try {
+      const existingNs = new Set(
+        manager.listServerStates().map((s) => s.namespace)
+      );
+      const clients = scanLocalClientConfigs(
+        manager.getPublicBaseUrl(),
+        existingNs,
+        options.clientScanOptions
+      );
+      res.json({ clients });
+    } catch (err: unknown) {
+      res.status(500).json({ error: errorMessage(err) });
+    }
+  });
+
+  app.post("/api/clients/import", async (req: Request, res: Response) => {
+    try {
+      const entryIds = Array.isArray(req.body?.entryIds)
+        ? req.body.entryIds.filter((x: unknown): x is string => typeof x === "string")
+        : [];
+      const disableInSourceClient = Boolean(req.body?.disableInSourceClient);
+      const connectClients = Array.isArray(req.body?.connectClients)
+        ? req.body.connectClients.filter(
+            (x: unknown): x is SupportedClientId => typeof x === "string"
+          )
+        : [];
+
+      if (entryIds.length === 0 && connectClients.length === 0) {
+        res.status(400).json({ error: "No MCP servers or clients selected" });
+        return;
+      }
+
+      const { inputs, backupPaths } = resolveSelectedClientEntries(
+        entryIds,
+        manager.getPublicBaseUrl(),
+        {
+          disableInSourceClient,
+          scanOptions: options.clientScanOptions,
+        }
+      );
+
+      const imported: McpServerState[] = [];
+      for (const input of inputs) {
+        const added = await manager.addServer(input);
+        imported.push(added);
+      }
+
+      const connectedClients: Array<{
+        clientId: SupportedClientId;
+        configPath: string;
+        backupPath: string | null;
+      }> = [];
+      for (const clientId of connectClients) {
+        const resConn = connectClientAppToRoxy(
+          clientId,
+          manager.getPublicBaseUrl(),
+          options.clientScanOptions
+        );
+        connectedClients.push({ clientId, ...resConn });
+      }
+
+      res.status(201).json({
+        servers: imported,
+        backupPaths,
+        connectedClients,
+      });
+    } catch (err: unknown) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
+  });
+
+  app.post("/api/clients/connect", (req: Request, res: Response) => {
+    try {
+      const clientId = req.body?.clientId as SupportedClientId | undefined;
+      if (!clientId) {
+        res.status(400).json({ error: "Missing clientId" });
+        return;
+      }
+      const result = connectClientAppToRoxy(
+        clientId,
+        manager.getPublicBaseUrl(),
+        options.clientScanOptions
+      );
+      res.json({ ok: true, clientId, ...result });
+    } catch (err: unknown) {
+      res.status(400).json({ error: errorMessage(err) });
+    }
   });
 
   app.get("/api/servers", (_req: Request, res: Response) => {
@@ -200,24 +342,6 @@ export async function startRoxyServer(
   app.post("/api/servers", async (req: Request, res: Response) => {
     try {
       const state = await manager.addServer(req.body);
-      res.status(201).json({ server: state });
-    } catch (err: unknown) {
-      res.status(400).json({ error: errorMessage(err) });
-    }
-  });
-
-  app.post("/api/servers/from-catalog", async (req: Request, res: Response) => {
-    try {
-      const { catalogId, fieldValues, namespace } = req.body ?? {};
-      if (!catalogId || typeof catalogId !== "string") {
-        res.status(400).json({ error: "Missing catalogId" });
-        return;
-      }
-      const state = await manager.addFromCatalog(
-        catalogId,
-        fieldValues ?? {},
-        typeof namespace === "string" ? namespace : undefined
-      );
       res.status(201).json({ server: state });
     } catch (err: unknown) {
       res.status(400).json({ error: errorMessage(err) });

@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   ExternalLink,
+  FolderSearch,
   KeyRound,
   Loader2,
   Play,
@@ -30,7 +31,7 @@ interface ServersViewProps {
   servers: McpServerState[];
   onRefresh: () => void;
   onGoToLibrary: () => void;
-  onOpenAddModal: (mode: "custom" | "import") => void;
+  onOpenAddModal: (mode: "scan" | "custom" | "import") => void;
   onTryToolInPlayground: (tool: DiscoveredTool) => void;
   notify: (msg: string, kind?: "ok" | "error") => void;
 }
@@ -146,7 +147,14 @@ export function ServersView({
             className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-medium text-zinc-950 transition hover:bg-emerald-400 cursor-pointer"
           >
             <Plus className="h-4 w-4" />
-            Browse 1-Click Library
+            Browse Official MCP Store
+          </button>
+          <button
+            onClick={() => onOpenAddModal("scan")}
+            className="inline-flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-sm font-medium text-emerald-300 transition hover:bg-emerald-500/20 cursor-pointer"
+          >
+            <FolderSearch className="h-4 w-4" />
+            Scan Installed Apps
           </button>
           <button
             onClick={() => onOpenAddModal("custom")}

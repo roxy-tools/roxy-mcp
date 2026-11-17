@@ -40,36 +40,6 @@ export interface RoxyInfo {
   contextStats?: ContextStats;
 }
 
-export interface CatalogInputField {
-  key: string;
-  label: string;
-  description?: string;
-  placeholder?: string;
-  secret?: boolean;
-  required?: boolean;
-  defaultValue?: string;
-  target: "env" | "arg" | "header" | "bearer" | "url";
-}
-
-export interface CatalogEntry {
-  id: string;
-  name: string;
-  namespace: string;
-  description: string;
-  category: string;
-  icon: string;
-  accentColor: string;
-  transport: TransportType;
-  authMethod: AuthMethod;
-  requiredBinary?: "npx" | "uvx" | "docker" | "node";
-  command?: string;
-  args?: string[];
-  url?: string;
-  fields?: CatalogInputField[];
-  homepageUrl?: string;
-  featured?: boolean;
-}
-
 export interface DiscoveredTool {
   name: string;
   namespace: string;
@@ -182,6 +152,85 @@ export interface CallLogEntry {
   logs: string[];
 }
 
+export type SupportedClientId =
+  | "opencode"
+  | "cursor"
+  | "claude-code"
+  | "claude-desktop"
+  | "windsurf"
+  | "vscode";
+
+export interface DetectedClientServer {
+  entryId: string;
+  clientId: SupportedClientId;
+  clientName: string;
+  name: string;
+  suggestedNamespace: string;
+  transport: TransportType;
+  authMethod: AuthMethod;
+  commandOrUrl: string;
+  secretEnvKeys: string[];
+  secretHeaderKeys: string[];
+  enabledInClient: boolean;
+  alreadyInRoxy: boolean;
+  projectScope?: string;
+}
+
+export interface DetectedClientApp {
+  clientId: SupportedClientId;
+  clientName: string;
+  configPath: string;
+  detected: boolean;
+  configExists: boolean;
+  roxyConnected: boolean;
+  parseError: string | null;
+  servers: DetectedClientServer[];
+}
+
+export interface RegistryInputField {
+  key: string;
+  label: string;
+  description?: string;
+  placeholder?: string;
+  defaultValue?: string;
+  required: boolean;
+  secret: boolean;
+  target: string;
+  headerName?: string;
+  template?: string;
+  argFlag?: string;
+}
+
+export interface RegistryInstallOption {
+  id: string;
+  label: string;
+  kind: "remote" | "package";
+  transport: TransportType;
+  authMethod: AuthMethod;
+  requiredBinary?: "npx" | "uvx" | "docker";
+  preview: string;
+  fields: RegistryInputField[];
+}
+
+export interface RegistryServerItem {
+  name: string;
+  title: string;
+  suggestedNamespace: string;
+  description: string;
+  version: string;
+  iconUrl: string | null;
+  repositoryUrl: string | null;
+  websiteUrl: string | null;
+  deprecated: boolean;
+  publishedAt: string | null;
+  installOptions: RegistryInstallOption[];
+}
+
+export interface RegistrySearchResult {
+  items: RegistryServerItem[];
+  nextCursor: string | null;
+}
+
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...init,
@@ -200,12 +249,62 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 export const api = {
   getInfo: () => requestJson<RoxyInfo>("/api/info"),
 
-  getCatalog: () =>
+  searchRegistry: (params: {
+    query?: string;
+    cursor?: string;
+    limit?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params.query) qs.set("query", params.query);
+    if (params.cursor) qs.set("cursor", params.cursor);
+    if (params.limit) qs.set("limit", String(params.limit));
+    return requestJson<RegistrySearchResult>(
+      `/api/registry/search?${qs.toString()}`
+    );
+  },
+
+  installFromRegistry: (
+    item: RegistryServerItem,
+    optionId: string,
+    fieldValues: Record<string, string> = {},
+    namespace?: string
+  ) =>
+    requestJson<{ server: McpServerState }>("/api/registry/install", {
+      method: "POST",
+      body: JSON.stringify({ item, optionId, fieldValues, namespace }),
+    }),
+
+  scanClients: () =>
+    requestJson<{ clients: DetectedClientApp[] }>("/api/clients/scan"),
+
+  importFromClients: (payload: {
+    entryIds: string[];
+    disableInSourceClient?: boolean;
+    connectClients?: SupportedClientId[];
+  }) =>
     requestJson<{
-      items: CatalogEntry[];
-      categories: string[];
-      binaries: BinaryAvailability;
-    }>("/api/catalog"),
+      servers: McpServerState[];
+      backupPaths: string[];
+      connectedClients: Array<{
+        clientId: SupportedClientId;
+        configPath: string;
+        backupPath: string | null;
+      }>;
+    }>("/api/clients/import", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  connectClientApp: (clientId: SupportedClientId) =>
+    requestJson<{
+      ok: boolean;
+      clientId: SupportedClientId;
+      configPath: string;
+      backupPath: string | null;
+    }>("/api/clients/connect", {
+      method: "POST",
+      body: JSON.stringify({ clientId }),
+    }),
 
   getServers: () =>
     requestJson<{ servers: McpServerState[] }>("/api/servers"),
@@ -214,16 +313,6 @@ export const api = {
     requestJson<{ server: McpServerState }>("/api/servers", {
       method: "POST",
       body: JSON.stringify(payload),
-    }),
-
-  addFromCatalog: (
-    catalogId: string,
-    fieldValues: Record<string, string> = {},
-    namespace?: string
-  ) =>
-    requestJson<{ server: McpServerState }>("/api/servers/from-catalog", {
-      method: "POST",
-      body: JSON.stringify({ catalogId, fieldValues, namespace }),
     }),
 
   importJson: (json: string) =>

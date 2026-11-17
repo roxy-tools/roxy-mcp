@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ArrowRight,
   Check,
@@ -6,41 +6,61 @@ import {
   Copy,
   Gauge,
   Link2,
+  Loader2,
+  PlugZap,
   Sparkles,
   Terminal,
   X,
 } from "lucide-react";
-import type { RoxyInfo } from "../api";
+import {
+  api,
+  type DetectedClientApp,
+  type RoxyInfo,
+  type SupportedClientId,
+} from "../api";
 
 interface ConnectBannerProps {
   info: RoxyInfo | null;
   connectedCount: number;
   totalCount: number;
   enabledTools: number;
+  notify?: (msg: string, kind?: "ok" | "error") => void;
 }
 
-const CLIENT_TABS = [
+const CLIENT_TABS: Array<{ id: SupportedClientId; label: string }> = [
   { id: "opencode", label: "OpenCode" },
   { id: "claude-code", label: "Claude Code" },
   { id: "cursor", label: "Cursor" },
   { id: "claude-desktop", label: "Claude Desktop" },
   { id: "windsurf", label: "Windsurf" },
-] as const;
+  { id: "vscode", label: "VS Code" },
+];
 
 export function ConnectBanner({
   info,
   connectedCount,
   totalCount,
   enabledTools,
+  notify,
 }: ConnectBannerProps) {
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [copiedSnippet, setCopiedSnippet] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const [activeClient, setActiveClient] =
-    useState<(typeof CLIENT_TABS)[number]["id"]>("opencode");
+    useState<SupportedClientId>("opencode");
+  const [scannedApps, setScannedApps] = useState<DetectedClientApp[]>([]);
+  const [connectingClient, setConnectingClient] = useState(false);
 
   const mcpUrl = info?.mcpUrl ?? "http://localhost:4123/mcp";
   const sseUrl = info?.sseUrl ?? "http://localhost:4123/sse";
+
+  useEffect(() => {
+    if (!showModal) return;
+    api
+      .scanClients()
+      .then((res) => setScannedApps(res.clients))
+      .catch(() => {});
+  }, [showModal]);
 
   const copyText = (text: string, setter: (v: boolean) => void) => {
     navigator.clipboard.writeText(text);
@@ -48,7 +68,25 @@ export function ConnectBanner({
     setTimeout(() => setter(false), 1800);
   };
 
-  const getSnippet = (clientId: (typeof CLIENT_TABS)[number]["id"]): string => {
+  const handleOneClickConnectApp = async (clientId: SupportedClientId) => {
+    setConnectingClient(true);
+    try {
+      const res = await api.connectClientApp(clientId);
+      const refreshed = await api.scanClients();
+      setScannedApps(refreshed.clients);
+      notify?.(
+        `Connected Roxy in ${res.configPath}${
+          res.backupPath ? " (backup saved as .roxy.bak)" : ""
+        }`
+      );
+    } catch (err: unknown) {
+      notify?.(err instanceof Error ? err.message : String(err), "error");
+    } finally {
+      setConnectingClient(false);
+    }
+  };
+
+  const getSnippet = (clientId: SupportedClientId): string => {
     switch (clientId) {
       case "opencode":
         return JSON.stringify(
@@ -104,8 +142,23 @@ export function ConnectBanner({
           null,
           2
         );
+      case "vscode":
+        return JSON.stringify(
+          {
+            servers: {
+              roxy: {
+                type: "http",
+                url: mcpUrl,
+              },
+            },
+          },
+          null,
+          2
+        );
     }
   };
+
+  const currentAppStatus = scannedApps.find((a) => a.clientId === activeClient);
 
   return (
     <>
@@ -228,20 +281,69 @@ export function ConnectBanner({
             </div>
 
             <div className="mt-4 flex flex-wrap gap-1.5">
-              {CLIENT_TABS.map((tab) => (
-                <button
-                  key={tab.id}
-                  onClick={() => setActiveClient(tab.id)}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
-                    activeClient === tab.id
-                      ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
-                      : "bg-zinc-800/70 text-zinc-400 hover:text-zinc-200 border border-transparent"
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
+              {CLIENT_TABS.map((tab) => {
+                const status = scannedApps.find((a) => a.clientId === tab.id);
+                return (
+                  <button
+                    key={tab.id}
+                    onClick={() => setActiveClient(tab.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+                      activeClient === tab.id
+                        ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                        : "bg-zinc-800/70 text-zinc-400 hover:text-zinc-200 border border-transparent"
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    {status?.roxyConnected && (
+                      <Check className="h-3 w-3 text-emerald-400" />
+                    )}
+                  </button>
+                );
+              })}
             </div>
+
+            {/* 1-Click Auto-Connect Strip */}
+            {currentAppStatus && (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-950/70 px-3.5 py-2.5">
+                <div className="min-w-0 text-xs">
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium text-zinc-200">
+                      {currentAppStatus.roxyConnected
+                        ? `${currentAppStatus.clientName} is connected to Roxy`
+                        : `1-Click Setup for ${currentAppStatus.clientName}`}
+                    </span>
+                    {currentAppStatus.roxyConnected && (
+                      <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                        Connected
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-0.5 truncate font-mono text-[11px] text-zinc-500">
+                    {currentAppStatus.configPath}
+                  </div>
+                </div>
+
+                <button
+                  onClick={() => handleOneClickConnectApp(activeClient)}
+                  disabled={connectingClient}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
+                >
+                  {connectingClient ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Writing…
+                    </>
+                  ) : (
+                    <>
+                      <PlugZap className="h-3.5 w-3.5" />
+                      {currentAppStatus.roxyConnected
+                        ? "Update Roxy Entry"
+                        : `Connect ${currentAppStatus.clientName} to Roxy`}
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
 
             <div className="mt-4 relative">
               <pre className="overflow-x-auto rounded-xl border border-zinc-800 bg-zinc-950 p-4 font-mono text-xs leading-relaxed text-zinc-200">

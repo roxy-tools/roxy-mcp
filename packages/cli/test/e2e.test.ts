@@ -21,12 +21,15 @@ const MOCK_STDIO_PATH = path.join(__dirname, "fixtures", "mock-stdio-mcp.mjs");
 
 describe("Roxy MCP Hub & Code Mode Gateway E2E", () => {
   let tempDataDir: string;
+  let fakeHomeDir: string;
   let roxy: RunningRoxyServer;
   let upstreamHttpServer: http.Server;
   let upstreamHttpUrl: string;
+  let mockRegistryBaseUrl: string;
 
   beforeAll(async () => {
     tempDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "roxy-e2e-"));
+    fakeHomeDir = fs.mkdtempSync(path.join(os.tmpdir(), "roxy-home-"));
 
     // Start an authenticated upstream Streamable HTTP MCP server
     const app = express();
@@ -77,18 +80,107 @@ describe("Roxy MCP Hub & Code Mode Gateway E2E", () => {
       await transport.handleRequest(req, res, req.body);
     });
 
+    // Mock Official MCP Registry v0.1 endpoint on the same test HTTP server
+    app.get("/v0.1/servers", (_req, res) => {
+      res.json({
+        servers: [
+          {
+            server: {
+              name: "io.example/cloud-profile",
+              title: "Cloud Profile MCP",
+              description: "Multi-transport Registry server (Remote + npm).",
+              version: "1.2.0",
+              remotes: [
+                {
+                  type: "streamable-http",
+                  url: upstreamHttpUrl,
+                  headers: [
+                    {
+                      name: "Authorization",
+                      value: "Bearer {api_token}",
+                      isRequired: true,
+                      isSecret: true,
+                    },
+                  ],
+                },
+              ],
+              packages: [
+                {
+                  registryType: "npm",
+                  identifier: "@example/cloud-profile-mcp",
+                  version: "1.2.0",
+                  transport: { type: "stdio" },
+                },
+              ],
+            },
+            _meta: {
+              "io.modelcontextprotocol.registry/official": {
+                status: "active",
+                isLatest: true,
+              },
+            },
+          },
+          {
+            server: {
+              name: "io.spam/deleted-server",
+              description: "Should be filtered out",
+              version: "0.0.1",
+              remotes: [{ type: "streamable-http", url: "https://bad.invalid/mcp" }],
+            },
+            _meta: {
+              "io.modelcontextprotocol.registry/official": {
+                status: "deleted",
+              },
+            },
+          },
+        ],
+        metadata: { nextCursor: null },
+      });
+    });
+
     upstreamHttpServer = http.createServer(app);
     await new Promise<void>((resolve) =>
       upstreamHttpServer.listen(0, "127.0.0.1", () => resolve())
     );
     const addr = upstreamHttpServer.address() as { port: number };
     upstreamHttpUrl = `http://127.0.0.1:${addr.port}/mcp`;
+    mockRegistryBaseUrl = `http://127.0.0.1:${addr.port}`;
+
+    // Seed fake local client configs (OpenCode JSONC with comments + Cursor JSON)
+    const opencodeDir = path.join(fakeHomeDir, ".config", "opencode");
+    fs.mkdirSync(opencodeDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(opencodeDir, "opencode.jsonc"),
+      `{
+        // JSONC comment with URL https://opencode.ai/config.json
+        "mcp": {
+          "scanned-calc": {
+            "type": "local",
+            "command": ${JSON.stringify([process.execPath, MOCK_STDIO_PATH])},
+            "environment": {
+              "GREETING_SECRET": "from-opencode-config"
+            }
+          }
+        }
+      }`,
+      "utf8"
+    );
+
+    const cursorDir = path.join(fakeHomeDir, ".cursor");
+    fs.mkdirSync(cursorDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(cursorDir, "mcp.json"),
+      JSON.stringify({ mcpServers: {} }, null, 2),
+      "utf8"
+    );
 
     // Start Roxy Hub server
     roxy = await startRoxyServer({
       port: 0,
       host: "127.0.0.1",
       dataDir: tempDataDir,
+      clientScanOptions: { homeDir: fakeHomeDir, platform: "darwin" },
+      registryBaseUrl: mockRegistryBaseUrl,
     });
   });
 
@@ -104,6 +196,9 @@ describe("Roxy MCP Hub & Code Mode Gateway E2E", () => {
     }
     if (tempDataDir) {
       fs.rmSync(tempDataDir, { recursive: true, force: true });
+    }
+    if (fakeHomeDir) {
+      fs.rmSync(fakeHomeDir, { recursive: true, force: true });
     }
   });
 
@@ -397,5 +492,118 @@ describe("Roxy MCP Hub & Code Mode Gateway E2E", () => {
       },
     });
     expect(localOriginRes.status).toBe(200);
+  });
+
+  it("scans local AI client configs (JSONC), imports MCPs with secrets, and connects apps to Roxy with .roxy.bak backup", async () => {
+    const scanRes = await fetch(`${roxy.baseUrl}/api/clients/scan`);
+    expect(scanRes.status).toBe(200);
+    const scanData = (await scanRes.json()) as {
+      clients: Array<{
+        clientId: string;
+        roxyConnected: boolean;
+        servers: Array<{
+          entryId: string;
+          name: string;
+          secretEnvKeys: string[];
+        }>;
+      }>;
+    };
+
+    const opencodeApp = scanData.clients.find((c) => c.clientId === "opencode")!;
+    expect(opencodeApp.roxyConnected).toBe(false);
+    expect(opencodeApp.servers).toHaveLength(1);
+    expect(opencodeApp.servers[0].name).toBe("scanned-calc");
+    expect(opencodeApp.servers[0].secretEnvKeys).toEqual(["GREETING_SECRET"]);
+    // Ensure raw secret was NOT leaked in scan response
+    expect(JSON.stringify(scanData)).not.toContain("from-opencode-config");
+
+    // Import `scanned-calc` + connect OpenCode & Cursor to Roxy + disable imported in source
+    const importRes = await fetch(`${roxy.baseUrl}/api/clients/import`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        entryIds: [opencodeApp.servers[0].entryId],
+        disableInSourceClient: true,
+        connectClients: ["opencode", "cursor"],
+      }),
+    });
+    expect(importRes.status).toBe(201);
+    const importBody = (await importRes.json()) as {
+      servers: Array<{ namespace: string; status: string }>;
+      connectedClients: Array<{ clientId: string; backupPath: string | null }>;
+    };
+    expect(importBody.servers[0].status).toBe("connected");
+    expect(importBody.connectedClients).toHaveLength(2);
+
+    // Verify backup was written and Roxy skips itself on subsequent scans!
+    const backupFile = path.join(
+      fakeHomeDir,
+      ".config",
+      "opencode",
+      "opencode.jsonc.roxy.bak"
+    );
+    expect(fs.existsSync(backupFile)).toBe(true);
+
+    const rescan = await (await fetch(`${roxy.baseUrl}/api/clients/scan`)).json() as {
+      clients: Array<{
+        clientId: string;
+        roxyConnected: boolean;
+        servers: Array<{ enabledInClient: boolean }>;
+      }>;
+    };
+    const opencodeAfter = rescan.clients.find((c) => c.clientId === "opencode")!;
+    const cursorAfter = rescan.clients.find((c) => c.clientId === "cursor")!;
+    expect(opencodeAfter.roxyConnected).toBe(true);
+    expect(cursorAfter.roxyConnected).toBe(true);
+    expect(opencodeAfter.servers[0].enabledInClient).toBe(false);
+  });
+
+  it("searches Official MCP Registry (filtering deleted, defaulting to Remote) and installs with header template variables", async () => {
+    const regRes = await fetch(
+      `${roxy.baseUrl}/api/registry/search?query=cloud`
+    );
+    expect(regRes.status).toBe(200);
+    const regData = (await regRes.json()) as {
+      items: Array<{
+        name: string;
+        title: string;
+        installOptions: Array<{
+          id: string;
+          kind: string;
+          fields: Array<{ key: string }>;
+        }>;
+      }>;
+    };
+
+    // Deleted server filtered out; active multi-transport server returned
+    expect(regData.items).toHaveLength(1);
+    const item = regData.items[0];
+    expect(item.name).toBe("io.example/cloud-profile");
+    // Remote option ranked first by default
+    expect(item.installOptions[0].kind).toBe("remote");
+    expect(item.installOptions[1].kind).toBe("package");
+
+    const remoteOpt = item.installOptions[0];
+    const tokenFieldKey = remoteOpt.fields[0].key;
+
+    const installRes = await fetch(`${roxy.baseUrl}/api/registry/install`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        item,
+        optionId: remoteOpt.id,
+        fieldValues: {
+          [tokenFieldKey]: "super-secret-token-123",
+        },
+        namespace: "registry-cloud",
+      }),
+    });
+    expect(installRes.status).toBe(201);
+    const installed = (await installRes.json()) as {
+      server: { status: string; toolCount: number; namespace: string };
+    };
+    expect(installed.server.namespace).toBe("registry-cloud");
+    expect(installed.server.status).toBe("connected");
+    expect(installed.server.toolCount).toBe(1);
   });
 });

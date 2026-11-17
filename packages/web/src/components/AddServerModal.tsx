@@ -1,9 +1,27 @@
-import { useState } from "react";
-import { FileJson, Plus, X } from "lucide-react";
-import { api, type AuthMethod, type TransportType } from "../api";
+import { useEffect, useState } from "react";
+import {
+  CheckCircle2,
+  FileJson,
+  FolderSearch,
+  KeyRound,
+  Loader2,
+  PlugZap,
+  Plus,
+  RefreshCw,
+  X,
+} from "lucide-react";
+import {
+  api,
+  type AuthMethod,
+  type DetectedClientApp,
+  type SupportedClientId,
+  type TransportType,
+} from "../api";
+
+export type AddModalMode = "scan" | "custom" | "import";
 
 interface AddServerModalProps {
-  initialMode: "custom" | "import";
+  initialMode: AddModalMode;
   onClose: () => void;
   onAdded: () => void;
   notify: (msg: string, kind?: "ok" | "error") => void;
@@ -24,7 +42,18 @@ export function AddServerModal({
   onAdded,
   notify,
 }: AddServerModalProps) {
-  const [mode, setMode] = useState<"custom" | "import">(initialMode);
+  const [mode, setMode] = useState<AddModalMode>(initialMode);
+
+  // Scan local apps state
+  const [scanning, setScanning] = useState(false);
+  const [scannedClients, setScannedClients] = useState<DetectedClientApp[]>([]);
+  const [selectedEntries, setSelectedEntries] = useState<
+    Record<string, boolean>
+  >({});
+  const [connectApps, setConnectApps] = useState<
+    Record<SupportedClientId, boolean>
+  >({} as Record<SupportedClientId, boolean>);
+  const [disableInSource, setDisableInSource] = useState(false);
 
   // Custom form state
   const [name, setName] = useState("");
@@ -45,6 +74,74 @@ export function AddServerModal({
   // JSON import state
   const [jsonInput, setJsonInput] = useState(SAMPLE_JSON);
   const [submitting, setSubmitting] = useState(false);
+
+  const runClientScan = async () => {
+    setScanning(true);
+    try {
+      const res = await api.scanClients();
+      setScannedClients(res.clients);
+      const nextSelected: Record<string, boolean> = {};
+      for (const app of res.clients) {
+        for (const srv of app.servers) {
+          if (!srv.alreadyInRoxy) {
+            nextSelected[srv.entryId] = true;
+          }
+        }
+      }
+      setSelectedEntries(nextSelected);
+    } catch (err: unknown) {
+      notify(err instanceof Error ? err.message : String(err), "error");
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  useEffect(() => {
+    if (mode === "scan") {
+      void runClientScan();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode]);
+
+  const handleImportScanned = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const entryIds = Object.entries(selectedEntries)
+      .filter(([, checked]) => checked)
+      .map(([id]) => id);
+    const connectClientIds = (
+      Object.entries(connectApps) as Array<[SupportedClientId, boolean]>
+    )
+      .filter(([, checked]) => checked)
+      .map(([id]) => id);
+
+    if (entryIds.length === 0 && connectClientIds.length === 0) {
+      notify("Select at least one MCP server or client app.", "error");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await api.importFromClients({
+        entryIds,
+        disableInSourceClient: disableInSource,
+        connectClients: connectClientIds,
+      });
+      onAdded();
+      onClose();
+      const parts: string[] = [];
+      if (res.servers.length > 0) {
+        parts.push(`Imported ${res.servers.length} MCP server(s)`);
+      }
+      if (res.connectedClients.length > 0) {
+        parts.push(`connected ${res.connectedClients.length} app(s) to Roxy`);
+      }
+      notify(`${parts.join(" & ")}!`);
+    } catch (err: unknown) {
+      notify(err instanceof Error ? err.message : String(err), "error");
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   const handleNameChange = (val: string) => {
     setName(val);
@@ -147,11 +244,28 @@ export function AddServerModal({
     }
   };
 
+  const selectedCount = Object.values(selectedEntries).filter(Boolean).length;
+  const connectAppsCount = Object.values(connectApps).filter(Boolean).length;
+  const appsWithContent = scannedClients.filter(
+    (c) => c.detected || c.servers.length > 0
+  );
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs">
       <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-zinc-800 bg-zinc-900 p-6 shadow-2xl">
         <div className="flex items-center justify-between border-b border-zinc-800 pb-4">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => setMode("scan")}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium transition cursor-pointer ${
+                mode === "scan"
+                  ? "bg-emerald-500 text-zinc-950 font-semibold"
+                  : "bg-zinc-800 text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              <FolderSearch className="h-3.5 w-3.5" />
+              Scan Local Apps
+            </button>
             <button
               onClick={() => setMode("custom")}
               className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium transition cursor-pointer ${
@@ -161,7 +275,7 @@ export function AddServerModal({
               }`}
             >
               <Plus className="h-3.5 w-3.5" />
-              Custom MCP Server
+              Custom MCP
             </button>
             <button
               onClick={() => setMode("import")}
@@ -172,7 +286,7 @@ export function AddServerModal({
               }`}
             >
               <FileJson className="h-3.5 w-3.5" />
-              Import mcpServers JSON
+              Paste JSON
             </button>
           </div>
           <button
@@ -183,7 +297,201 @@ export function AddServerModal({
           </button>
         </div>
 
-        {mode === "custom" ? (
+        {mode === "scan" && (
+          <form onSubmit={handleImportScanned} className="mt-4 space-y-4">
+            <div className="flex items-center justify-between">
+              <p className="text-xs text-zinc-400">
+                Auto-detected MCP configurations from AI coding apps on this
+                machine. Credentials stay encrypted locally.
+              </p>
+              <button
+                type="button"
+                onClick={runClientScan}
+                disabled={scanning}
+                className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-xs text-zinc-300 hover:bg-zinc-800 cursor-pointer"
+              >
+                <RefreshCw
+                  className={`h-3 w-3 ${scanning ? "animate-spin" : ""}`}
+                />
+                Rescan
+              </button>
+            </div>
+
+            {scanning ? (
+              <div className="flex items-center justify-center py-12 text-xs text-zinc-400">
+                <Loader2 className="mr-2 h-4 w-4 animate-spin text-emerald-400" />
+                Scanning local AI client configurations…
+              </div>
+            ) : appsWithContent.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-zinc-800 bg-zinc-950/50 py-10 text-center text-xs text-zinc-500">
+                No existing MCP client configuration files detected on this
+                machine yet.
+              </div>
+            ) : (
+              <div className="max-h-96 space-y-3 overflow-y-auto pr-1">
+                {appsWithContent.map((app) => (
+                  <div
+                    key={app.clientId}
+                    className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3.5 space-y-2.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-semibold text-zinc-100">
+                            {app.clientName}
+                          </span>
+                          {app.roxyConnected && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                              <CheckCircle2 className="h-3 w-3" />
+                              Connected to Roxy
+                            </span>
+                          )}
+                        </div>
+                        <div className="font-mono text-[10px] text-zinc-500">
+                          {app.configPath}
+                        </div>
+                      </div>
+
+                      {!app.roxyConnected && (
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(connectApps[app.clientId])}
+                            onChange={(e) =>
+                              setConnectApps((prev) => ({
+                                ...prev,
+                                [app.clientId]: e.target.checked,
+                              }))
+                            }
+                            className="h-3.5 w-3.5 accent-emerald-500 cursor-pointer"
+                          />
+                          <PlugZap className="h-3 w-3" />
+                          Add Roxy URL to {app.clientName}
+                        </label>
+                      )}
+                    </div>
+
+                    {app.parseError && (
+                      <div className="text-xs text-rose-400">
+                        Could not parse config: {app.parseError}
+                      </div>
+                    )}
+
+                    {app.servers.length === 0 ? (
+                      <div className="text-[11px] text-zinc-500">
+                        No other MCP servers found in this config.
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5 pt-1">
+                        {app.servers.map((srv) => {
+                          const checked = Boolean(selectedEntries[srv.entryId]);
+                          const secretCount =
+                            srv.secretEnvKeys.length +
+                            srv.secretHeaderKeys.length;
+
+                          return (
+                            <label
+                              key={srv.entryId}
+                              className={`flex cursor-pointer items-start justify-between gap-3 rounded-lg border px-3 py-2 transition ${
+                                checked
+                                  ? "border-emerald-500/40 bg-emerald-950/15"
+                                  : "border-zinc-800/80 bg-zinc-900/60"
+                              }`}
+                            >
+                              <div className="flex items-start gap-2.5 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={(e) =>
+                                    setSelectedEntries((prev) => ({
+                                      ...prev,
+                                      [srv.entryId]: e.target.checked,
+                                    }))
+                                  }
+                                  className="mt-0.5 h-4 w-4 accent-emerald-500 cursor-pointer"
+                                />
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="text-xs font-medium text-zinc-100">
+                                      {srv.name}
+                                    </span>
+                                    <code className="font-mono text-[10px] text-emerald-300">
+                                      tools.{srv.suggestedNamespace}
+                                    </code>
+                                    {srv.alreadyInRoxy && (
+                                      <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400">
+                                        Namespace exists
+                                      </span>
+                                    )}
+                                    {secretCount > 0 && (
+                                      <span className="inline-flex items-center gap-1 rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] text-indigo-300">
+                                        <KeyRound className="h-2.5 w-2.5" />
+                                        {secretCount} secret(s)
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="truncate max-w-md font-mono text-[10px] text-zinc-500">
+                                    {srv.commandOrUrl}
+                                  </div>
+                                </div>
+                              </div>
+                              <span className="shrink-0 rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] uppercase text-zinc-400">
+                                {srv.transport}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {selectedCount > 0 && (
+              <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-950/70 px-3 py-2 text-xs text-zinc-300">
+                <input
+                  type="checkbox"
+                  checked={disableInSource}
+                  onChange={(e) => setDisableInSource(e.target.checked)}
+                  className="h-4 w-4 accent-emerald-500 cursor-pointer"
+                />
+                <span>
+                  Also disable/remove imported MCPs from the original client
+                  config (a <code className="text-zinc-200">.roxy.bak</code>{" "}
+                  backup is saved automatically)
+                </span>
+              </label>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-xl border border-zinc-800 px-4 py-2 text-xs font-medium text-zinc-400 hover:text-zinc-200 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={
+                  submitting || (selectedCount === 0 && connectAppsCount === 0)
+                }
+                className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40 cursor-pointer"
+              >
+                {submitting
+                  ? "Applying…"
+                  : `Import (${selectedCount})${
+                      connectAppsCount > 0
+                        ? ` & Connect (${connectAppsCount})`
+                        : ""
+                    }`}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {mode === "custom" && (
           <form onSubmit={handleCreateCustom} className="mt-4 space-y-3.5">
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
@@ -420,7 +728,9 @@ export function AddServerModal({
               </button>
             </div>
           </form>
-        ) : (
+        )}
+
+        {mode === "import" && (
           <form onSubmit={handleImportJson} className="mt-4 space-y-3.5">
             <p className="text-xs text-zinc-400">
               Paste your existing{" "}

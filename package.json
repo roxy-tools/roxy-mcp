@@ -19,7 +19,7 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "npm run build -w @roxy/catalog && npm run build -w @roxy/core && npm run build -w @roxy/web && npm run build -w roxy-mcp",
+    "build": "npm run build -w @roxy/core && npm run build -w @roxy/web && npm run build -w roxy-mcp",
     "dev": "concurrently -n server,web -c cyan,magenta \"npm run dev -w roxy-mcp\" \"npm run dev -w @roxy/web\"",
     "start": "npm run start -w roxy-mcp",
     "test": "vitest run",

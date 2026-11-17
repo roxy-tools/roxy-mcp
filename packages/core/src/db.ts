@@ -2,15 +2,16 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { AuthMethod, TransportType } from "@roxy/catalog";
 import { SecretVault, maskSecretValue } from "./crypto.js";
 import { slugifyNamespace } from "./schema-to-ts.js";
 import type {
+  AuthMethod,
   CallLogEntry,
   CreateServerInput,
   MaskedCredentialsSummary,
   McpCredentialsPayload,
   McpServerRecord,
+  TransportType,
   UpdateServerInput,
 } from "./types.js";
 

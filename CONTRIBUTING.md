@@ -16,6 +16,12 @@ npm run dev
 - Admin API & MCP Gateway: `http://localhost:4123`
 - Vite React Dev Server: `http://localhost:5173`
 
+## Workspace Structure
+
+- `packages/core` — SQLite + AES-256-GCM credential vault, upstream MCP connection manager (`stdio` / `streamable-http` / `sse`), OAuth 2.1 coordinator, Official MCP Registry client, local AI app config scanner, JSON-Schema-to-TypeScript generator, and QuickJS WASM Code Mode sandbox.
+- `packages/web` — React + Vite + Tailwind CSS Admin Panel.
+- `packages/cli` — Express server + `roxy` / `roxy-mcp` CLI entrypoint and E2E test suite.
+
 Before opening a pull request, verify everything compiles and tests pass:
 
 ```bash
@@ -23,19 +29,3 @@ npm run build
 npm run typecheck
 npm test
 ```
-
----
-
-## Adding a Server to the 1-Click MCP Library
-
-Curated 1-click MCP definitions live in [`packages/catalog/src/index.ts`](packages/catalog/src/index.ts).
-
-To add a new MCP server:
-1. Add a `CatalogEntry` object to `ROXY_CATALOG` with:
-   - `id` and default `namespace` (used as `tools.<namespace>` in Code Mode)
-   - `name`, `description`, `category`, `accentColor`, and `homepageUrl`
-   - `transport` (`"stdio"`, `"streamable-http"`, or `"sse"`)
-   - `authMethod` (`"none"`, `"env"`, `"bearer"`, `"header"`, or `"oauth"`)
-   - `requiredBinary` (`"npx"`, `"uvx"`, `"docker"`, or `"node"`) if `transport === "stdio"`
-   - `fields` if the user needs to enter an API key, env variable, or path during setup
-2. Run `npm run build && npm test` and open a PR!

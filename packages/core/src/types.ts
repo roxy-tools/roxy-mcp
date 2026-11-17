@@ -1,9 +1,11 @@
-import type { AuthMethod, TransportType } from "@roxy/catalog";
 import type {
   OAuthClientInformationMixed,
   OAuthTokens,
 } from "@modelcontextprotocol/sdk/shared/auth.js";
 import type { OAuthDiscoveryState } from "@modelcontextprotocol/sdk/client/auth.js";
+
+export type TransportType = "stdio" | "streamable-http" | "sse";
+export type AuthMethod = "none" | "env" | "bearer" | "header" | "oauth";
 
 export type ServerStatus =
   | "disconnected"

@@ -11,11 +11,6 @@ import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
 import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import {
-  getCatalogEntry,
-  type AuthMethod,
-  type TransportType,
-} from "@roxy/catalog";
 import { RoxyDatabase } from "./db.js";
 import { OAuthCoordinator, type RoxyOAuthProvider } from "./oauth.js";
 import {
@@ -30,6 +25,7 @@ import {
   type ToolProvider,
 } from "./codemode.js";
 import type {
+  AuthMethod,
   CallLogEntry,
   ContextStats,
   CreateServerInput,
@@ -42,6 +38,7 @@ import type {
   SearchToolsInput,
   SearchToolsResult,
   ServerStatus,
+  TransportType,
   UpdateServerInput,
 } from "./types.js";
 
@@ -526,72 +523,6 @@ export class McpHubManager extends EventEmitter implements ToolProvider {
     return this.buildServerState(created, workspaceId);
   }
 
-  async addFromCatalog(
-    catalogId: string,
-    fieldValues: Record<string, string> = {},
-    customNamespace?: string,
-    workspaceId = "default"
-  ): Promise<McpServerState> {
-    const entry = getCatalogEntry(catalogId);
-    if (!entry) {
-      throw new Error(`Unknown catalog entry: ${catalogId}`);
-    }
-
-    const args = [...(entry.args ?? [])];
-    const env: Record<string, string> = {};
-    const headers: Record<string, string> = { ...(entry.headers ?? {}) };
-    let bearerToken: string | undefined;
-    let url = entry.url ?? null;
-
-    for (const field of entry.fields ?? []) {
-      const val = (fieldValues[field.key] ?? field.defaultValue ?? "").trim();
-      if (field.required && !val) {
-        throw new Error(`Missing required field: ${field.label}`);
-      }
-      if (!val) continue;
-
-      switch (field.target) {
-        case "arg":
-          args.push(val);
-          break;
-        case "env":
-          env[field.key] = val;
-          break;
-        case "header":
-          headers[field.key] = val;
-          break;
-        case "bearer":
-          bearerToken = val;
-          break;
-        case "url":
-          url = val;
-          break;
-      }
-    }
-
-    return this.addServer(
-      {
-        name: entry.name,
-        namespace: customNamespace || entry.namespace,
-        description: entry.description,
-        catalogId: entry.id,
-        enabled: true,
-        transport: entry.transport,
-        authMethod: entry.authMethod,
-        command: entry.command ?? null,
-        args,
-        url,
-        oauthScopes: entry.oauthScopes ?? null,
-        credentials: {
-          ...(Object.keys(env).length > 0 ? { env } : {}),
-          ...(bearerToken ? { bearerToken } : {}),
-          ...(Object.keys(headers).length > 0 ? { headers } : {}),
-        },
-      },
-      workspaceId
-    );
-  }
-
   async importMcpServersJson(
     rawJson: string,
     workspaceId = "default"
@@ -774,6 +705,12 @@ export class McpHubManager extends EventEmitter implements ToolProvider {
     serverId: string,
     workspaceId = "default"
   ): Promise<{ status: "authorized" | "redirect"; authorizationUrl?: string }> {
+    const existing = this.db.getServer(serverId, workspaceId);
+    if (existing && existing.authMethod === "none" && existing.transport !== "stdio") {
+      // Automatically promote remote servers requiring OAuth to `oauth` authMethod
+      this.db.updateServer(serverId, { authMethod: "oauth" }, workspaceId);
+    }
+
     const res = await this.oauth.startAuthorizationUrl(serverId, workspaceId);
     if (res.status === "authorized") {
       await this.connectServer(serverId, workspaceId);

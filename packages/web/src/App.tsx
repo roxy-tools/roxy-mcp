@@ -4,6 +4,7 @@ import {
   Blocks,
   Code2,
   FileJson,
+  FolderSearch,
   Layers,
   Plus,
   Server,
@@ -12,7 +13,6 @@ import {
   api,
   type BinaryAvailability,
   type CallLogEntry,
-  type CatalogEntry,
   type DiscoveredTool,
   type McpServerState,
   type RoxyInfo,
@@ -22,7 +22,10 @@ import { ServersView } from "./components/ServersView";
 import { LibraryView } from "./components/LibraryView";
 import { PlaygroundView } from "./components/PlaygroundView";
 import { InspectorView } from "./components/InspectorView";
-import { AddServerModal } from "./components/AddServerModal";
+import {
+  AddServerModal,
+  type AddModalMode,
+} from "./components/AddServerModal";
 
 type ActiveTab = "servers" | "library" | "playground" | "inspector";
 
@@ -36,12 +39,10 @@ export function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("servers");
   const [info, setInfo] = useState<RoxyInfo | null>(null);
   const [servers, setServers] = useState<McpServerState[]>([]);
-  const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
-  const [categories, setCategories] = useState<string[]>(["All"]);
   const [binaries, setBinaries] = useState<BinaryAvailability | null>(null);
   const [callLogs, setCallLogs] = useState<CallLogEntry[]>([]);
 
-  const [addModalMode, setAddModalMode] = useState<"custom" | "import" | null>(
+  const [addModalMode, setAddModalMode] = useState<AddModalMode | null>(
     null
   );
   const [playgroundSeedCode, setPlaygroundSeedCode] = useState<
@@ -73,17 +74,14 @@ export function App() {
 
   const loadInitial = useCallback(async () => {
     try {
-      const [infoRes, serversRes, catalogRes, logsRes] = await Promise.all([
+      const [infoRes, serversRes, logsRes] = await Promise.all([
         api.getInfo(),
         api.getServers(),
-        api.getCatalog(),
         api.getLogs(150),
       ]);
       setInfo(infoRes);
       setServers(serversRes.servers);
-      setCatalog(catalogRes.items);
-      setCategories(catalogRes.categories);
-      setBinaries(catalogRes.binaries);
+      setBinaries(infoRes.binaries);
       setCallLogs(logsRes.logs);
     } catch (err: unknown) {
       notify(err instanceof Error ? err.message : String(err), "error");
@@ -183,7 +181,14 @@ export function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => setAddModalMode("scan")}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-300 transition hover:border-zinc-700 hover:bg-zinc-800 cursor-pointer"
+            >
+              <FolderSearch className="h-3.5 w-3.5 text-emerald-400" />
+              Scan Local Apps
+            </button>
             <button
               onClick={() => setAddModalMode("import")}
               className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-300 transition hover:border-zinc-700 hover:bg-zinc-800 cursor-pointer"
@@ -209,6 +214,7 @@ export function App() {
           connectedCount={connectedCount}
           totalCount={servers.length}
           enabledTools={enabledTools}
+          notify={notify}
         />
 
         {/* Navigation Tabs */}
@@ -224,8 +230,7 @@ export function App() {
             active={activeTab === "library"}
             onClick={() => setActiveTab("library")}
             icon={<Blocks className="h-4 w-4" />}
-            label="1-Click Library"
-            badge={String(catalog.length)}
+            label="Official MCP Store"
           />
           <TabButton
             active={activeTab === "playground"}
@@ -256,8 +261,6 @@ export function App() {
 
         {activeTab === "library" && (
           <LibraryView
-            items={catalog}
-            categories={categories}
             binaries={binaries}
             installedServers={servers}
             onInstalled={refreshServersAndInfo}

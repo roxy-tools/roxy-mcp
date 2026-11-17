@@ -8,6 +8,6 @@ export default defineConfig({
   dts: true,
   clean: true,
   removeNodeProtocol: false,
-  noExternal: ["@roxy/core", "@roxy/catalog"],
+  noExternal: ["@roxy/core"],
   external: ["node:sqlite"],
 });

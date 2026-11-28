@@ -187,7 +187,7 @@ export function ConnectBanner({
                   <div className="inline-flex flex-wrap items-center gap-2.5 rounded-xl border border-zinc-800/90 bg-zinc-950/75 px-3 py-2 text-xs">
                     <span className="inline-flex items-center gap-1.5 text-zinc-400">
                       <Gauge className="h-3.5 w-3.5 text-emerald-400" />
-                      <span>Without Code Mode:</span>
+                      <span>Direct tools (est.):</span>
                       <span className="font-mono font-medium text-rose-300/90 line-through decoration-rose-400/60">
                         ~{formatTokens(info.contextStats.withoutCodeModeTokens)}{" "}
                         tokens
@@ -206,7 +206,7 @@ export function ConnectBanner({
 
                     {info.contextStats.savedTokens > 0 && (
                       <span className="rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-300">
-                        -{info.contextStats.savingsPercent}% context (~
+                        ~{info.contextStats.savingsPercent}% less context (~
                         {formatTokens(info.contextStats.savedTokens)} saved)
                       </span>
                     )}
@@ -215,12 +215,12 @@ export function ConnectBanner({
                   <div className="inline-flex items-center gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-3 py-1.5 text-xs text-zinc-500">
                     <Gauge className="h-3.5 w-3.5 text-zinc-500" />
                     <span>
-                      Code Mode footprint:{" "}
+                      Estimated Code Mode context:{" "}
                       <span className="font-mono text-zinc-300">
                         ~{formatTokens(info.contextStats.withCodeModeTokens)}{" "}
                         tokens
                       </span>{" "}
-                      — connect an MCP server to see live context savings
+                      · Connect an MCP server to see estimated savings
                     </span>
                   </div>
                 )}

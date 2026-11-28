@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import cors from "cors";
 import express, { type Request, type Response } from "express";
+import { version } from "../package.json";
 import {
   McpHubManager,
   buildServerInputFromRegistryOption,
@@ -12,6 +13,7 @@ import {
   resolveSelectedClientEntries,
   scanLocalClientConfigs,
   searchOfficialMcpRegistry,
+  updateClientAppConfig,
   type ClientConfigScanOptions,
   type McpServerState,
   type RegistryServerItem,
@@ -51,6 +53,7 @@ export async function startRoxyServer(
     dataDir: options.dataDir,
     publicBaseUrl: initialBaseUrl,
     secretKey: options.secretKey,
+    clientVersion: version,
   });
 
   const allowedHostnames = new Set<string>([
@@ -198,7 +201,7 @@ export async function startRoxyServer(
 
     res.json({
       name: "Roxy",
-      version: "0.2.0",
+      version,
       edition: "open-source-local",
       baseUrl,
       mcpUrl: `${baseUrl}/mcp`,
@@ -289,44 +292,63 @@ export async function startRoxyServer(
           )
         : [];
 
-      if (entryIds.length === 0 && connectClients.length === 0) {
-        res.status(400).json({ error: "No MCP servers or clients selected" });
+      const baseUrl = manager.getPublicBaseUrl();
+      const scanOptions = options.clientScanOptions;
+      const selected = resolveSelectedClientEntries(entryIds, baseUrl, scanOptions);
+      const appsToConnect = new Set<SupportedClientId>(connectClients);
+      if (selected.size === 0 && appsToConnect.size === 0) {
+        res.status(400).json({ error: "No selected MCP servers or clients found" });
         return;
       }
-
-      const { inputs, backupPaths } = resolveSelectedClientEntries(
-        entryIds,
-        manager.getPublicBaseUrl(),
-        {
-          disableInSourceClient,
-          scanOptions: options.clientScanOptions,
+      if (appsToConnect.size > 0) {
+        const supported = new Set(
+          scanLocalClientConfigs(baseUrl, new Set(), scanOptions).map((app) => app.clientId)
+        );
+        for (const clientId of appsToConnect) {
+          if (!supported.has(clientId)) throw new Error(`Unsupported client ID: ${clientId}`);
         }
-      );
-
-      const imported: McpServerState[] = [];
-      for (const input of inputs) {
-        const added = await manager.addServer(input);
-        imported.push(added);
       }
 
+      const imported: McpServerState[] = [];
+      const connectedEntries: typeof selected = new Map();
+      let requestedDisables = 0;
+      for (const [clientId, entries] of selected) {
+        const ready: typeof entries = [];
+        for (const entry of entries) {
+          const server = await manager.importClientServer(entry.createInput);
+          imported.push(server);
+          if (disableInSourceClient && entry.enabledInClient) {
+            requestedDisables++;
+            if (server.status === "connected") ready.push(entry);
+          }
+        }
+        if (ready.length > 0) connectedEntries.set(clientId, ready);
+      }
+
+      const backupPaths: string[] = [];
+      let disabledCount = 0;
       const connectedClients: Array<{
         clientId: SupportedClientId;
         configPath: string;
         backupPath: string | null;
       }> = [];
-      for (const clientId of connectClients) {
-        const resConn = connectClientAppToRoxy(
+      for (const clientId of new Set([...appsToConnect, ...connectedEntries.keys()])) {
+        const connect = appsToConnect.has(clientId);
+        const { configPath, backupPath, disabledCount: count } = updateClientAppConfig(
           clientId,
-          manager.getPublicBaseUrl(),
-          options.clientScanOptions
+          baseUrl,
+          { connect, disableEntries: connectedEntries.get(clientId), scanOptions }
         );
-        connectedClients.push({ clientId, ...resConn });
+        disabledCount += count;
+        if (count > 0 && backupPath) backupPaths.push(backupPath);
+        if (connect) connectedClients.push({ clientId, configPath, backupPath });
       }
 
       res.status(201).json({
         servers: imported,
         backupPaths,
         connectedClients,
+        sourceEntriesKept: requestedDisables - disabledCount,
       });
     } catch (err: unknown) {
       res.status(400).json({ error: errorMessage(err) });

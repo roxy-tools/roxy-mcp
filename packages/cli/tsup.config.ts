@@ -5,7 +5,7 @@ export default defineConfig({
   format: ["esm"],
   platform: "node",
   target: "node22",
-  dts: true,
+  dts: { resolve: ["@roxy/core"] },
   clean: true,
   removeNodeProtocol: false,
   noExternal: ["@roxy/core"],

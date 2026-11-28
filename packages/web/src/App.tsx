@@ -184,7 +184,7 @@ export function App() {
                   Roxy
                 </span>
                 <span className="rounded-md border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
-                  OSS Local v{info?.version ?? "0.1.0"}
+                  OSS Local{info?.version && ` v${info.version}`}
                 </span>
               </div>
               <p className="text-xs text-zinc-400">

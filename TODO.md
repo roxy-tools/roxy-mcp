@@ -2,25 +2,11 @@
 
 ## 1. Publish `roxy-mcp` to npm (`npx roxy-mcp`)
 
-The `roxy-mcp` CLI package (`packages/cli`) and GitHub Actions workflow (`.github/workflows/release.yml`) are already built and configured.
+- [x] Publish `roxy-mcp@0.2.0` and verify the public CLI with `npx`.
 
-- [ ] **Step 1 — Sign in to npm & publish initial release** (claims `roxy-mcp` on npm):
-  ```bash
-  npm login
-  npm run release:npm
-  ```
-- [ ] **Step 2 — Verify standalone `npx` execution**:
-  ```bash
-  npx roxy-mcp
-  ```
-- [ ] **Step 3 — Configure automated GitHub tag releases**:
-  1. Generate an npm **Granular Access Token** (with publish permission for `roxy-mcp`) or configure **npm Trusted Publishing** for `roxy-tools/roxy` (`release.yml`).
-  2. Add `NPM_TOKEN` in GitHub (`Settings → Secrets and variables → Actions`).
-  3. For future releases, bump version and push tag:
-     ```bash
-     npm version patch -w roxy-mcp
-     git push && git push --tags
-     ```
+GitHub Actions builds, type-checks, and tests pull requests and pushes to `main`. The release workflow publishes through npm [Trusted Publishing](https://docs.npmjs.com/trusted-publishers/) when a tag matches the version in `packages/cli/package.json`. The npm publisher must authorize `roxy-tools/roxy` and `release.yml` for direct publishing.
+
+For future releases, bump the `roxy-mcp` workspace version, commit it with the lockfile, and push a matching tag such as `v0.2.1` from the tested commit.
 
 ---
 

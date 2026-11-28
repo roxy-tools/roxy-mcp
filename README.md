@@ -1,25 +1,19 @@
 # Roxy — Open-Source MCP Hub with Code Mode
 
-**Roxy** connects all your local (`stdio`) and remote (`streamable-http` / `sse`) MCP servers into **one single MCP endpoint** powered by **Code Mode** (`search` + `execute`) — **cutting MCP context token usage by up to 98%+**.
+**Roxy** connects local (`stdio`) and remote (`streamable-http` / `sse`) MCP servers through a single MCP endpoint. **Code Mode** (`search` + `execute`) lets clients discover tool schemas on demand and call several tools in one script.
 
-Instead of configuring 10+ MCP servers across every AI coding client and burning tens of thousands of tokens on every turn just to hold raw JSON tool schemas in context, connect everything once in Roxy and give your AI client a single URL:
+Connect your servers in Roxy and configure your AI client with `http://localhost:4123/mcp`.
 
-```text
-http://localhost:4123/mcp
-```
+## Estimated tool context
 
----
+Clients may load tool definitions into the model's context up front. Roxy exposes two Code Mode tools and returns compact signatures for the tools a client searches for.
 
-## Why Roxy? Massive Context Window Savings
+The admin panel estimates the cost of tool definitions from their UTF-8 size. The table gives an illustrative comparison. Actual token use depends on the tool schemas, client, model tokenizer, and tool results.
 
-When you connect multiple MCP servers directly to an AI agent (e.g., GitHub + Sentry + Playwright + Supabase + Linear), every single tool's full JSON Schema is injected into the LLM prompt on **every message** — even when you don't use them.
-
-Roxy replaces hundreds of verbose tool schemas with **just 2 lightweight Code Mode tools** (`search` + `execute`), and shows your live token savings directly in the Admin Panel header:
-
-| Setup (Example: 5 MCP Servers / ~120 Tools) | Tools Loaded into Prompt | Upfront Context Cost | Multi-Tool Chaining |
+| Setup (5 MCP servers, about 120 tools) | Tool definitions exposed | Estimated upfront context | Multi-tool chaining |
 | :--- | :--- | :--- | :--- |
-| **Standard MCPs (Without Roxy)** | 120+ full JSON Schemas | **~45,000+ tokens** *(every turn)* | Multiple slow LLM round-trips; full raw JSON dumped into context |
-| **Roxy Hub (With Code Mode)** | **2 tools** (`search` + `execute`) | **~480 tokens (~98.9% less)** | Single JS script runs calls in parallel (`Promise.allSettled`) & filters data before returning |
+| Direct MCP connections | About 120 JSON Schemas | About 45,000 tokens | Each call and result is handled by the client |
+| Roxy Code Mode | `search` and `execute` | About 480 tokens | One script can run calls in parallel and filter results |
 
 ---
 
@@ -40,7 +34,7 @@ Roxy replaces hundreds of verbose tool schemas with **just 2 lightweight Code Mo
   - **OAuth 2.1** (MCP OAuth discovery + Dynamic Client Registration RFC 7591 + PKCE + automatic token refresh)
   - Encrypted at rest locally in `~/.roxy/roxy.db` using `AES-256-GCM`.
 - **Local Admin Panel**:
-  - **Live Context Token Meter** comparing raw MCP token usage vs. Roxy Code Mode savings in real time
+  - **Context estimates** for direct tool definitions and Code Mode
   - Per-server & **per-tool enable/disable** toggles
   - Built-in **Code Mode Playground** (`search` + `execute`)
   - **Live Call Inspector** streaming real-time `search`, `execute`, and upstream MCP tool calls over SSE
@@ -49,9 +43,9 @@ Roxy replaces hundreds of verbose tool schemas with **just 2 lightweight Code Mo
 
 ## Quickstart
 
-### Option 1: Run from Source (Git Clone)
-Requires **Node.js >= 22.5** (uses built-in `node:sqlite` — zero native C++ build tools needed).
+Use Node.js **22.13 or newer in the Node 22 series**, or **23.4 or newer**. Roxy uses built-in SQLite.
 
+### Option 1: Run from Source (Git Clone)
 ```bash
 git clone https://github.com/roxy-tools/roxy.git
 cd roxy
@@ -66,7 +60,7 @@ npm run dev
 ```
 
 ### Option 2: Run via CLI / `npx`
-Once published to npm (`roxy-mcp`):
+
 ```bash
 npx roxy-mcp
 ```
@@ -83,9 +77,15 @@ CLI flags:
 Pre-bundles Node/`npx` and Python/`uvx` so 1-click `stdio` MCPs work inside Docker out of the box:
 
 ```bash
-docker compose up --build -d
+docker compose up --build -d --wait
 ```
 Then open **http://localhost:4123**.
+
+## Local deployment and config backups
+
+Run Roxy on your own machine. The CLI listens on `127.0.0.1` by default, and Docker Compose publishes to host loopback. The admin API and MCP gateway share access to your configured tools without inbound authentication. Keep both endpoints off public and shared networks. Use trusted sources for local MCP commands, which run with the permissions of the Roxy process.
+
+Roxy backs up an existing client config before changing it. The first backup uses `.roxy.bak`, and later changes create numbered backups. To roll back, copy the backup you want over the client config and restart the client. Backups may contain credentials from the original config.
 
 ---
 

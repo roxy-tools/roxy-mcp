@@ -285,6 +285,7 @@ export const api = {
     requestJson<{
       servers: McpServerState[];
       backupPaths: string[];
+      sourceEntriesKept: number;
       connectedClients: Array<{
         clientId: SupportedClientId;
         configPath: string;

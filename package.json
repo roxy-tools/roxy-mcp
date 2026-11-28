@@ -1,7 +1,7 @@
 {
   "name": "roxy-monorepo",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Roxy — Open-source MCP Hub with Code Mode",
   "license": "MIT",
   "repository": {

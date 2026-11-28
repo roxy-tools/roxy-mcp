@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -15,6 +16,7 @@ import {
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import { clampExecutionTimeoutMs } from "@roxy/core";
+import { version } from "../package.json";
 import { startRoxyServer, type RunningRoxyServer } from "../src/server.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -27,6 +29,11 @@ describe("Roxy MCP Hub & Code Mode Gateway E2E", () => {
   let upstreamHttpServer: http.Server;
   let upstreamHttpUrl: string;
   let mockRegistryBaseUrl: string;
+  let opencodeConfigPath: string;
+  let oauthAccessToken = "initial-test-access";
+  let oauthConsentChallenge: string;
+  let oauthClientRedirect: string;
+  let oauthRefreshCount = 0;
 
   beforeAll(async () => {
     tempDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "roxy-e2e-"));
@@ -35,9 +42,13 @@ describe("Roxy MCP Hub & Code Mode Gateway E2E", () => {
     // Start an authenticated upstream Streamable HTTP MCP server
     const app = express();
     app.use(express.json());
-    app.all("/mcp", async (req, res) => {
-      const authHeader = req.headers.authorization;
-      if (authHeader !== "Bearer super-secret-token-123") {
+    app.all(["/mcp", "/oauth-mcp"], async (req, res) => {
+      const oauth = req.path === "/oauth-mcp";
+      const token = oauth ? oauthAccessToken : "super-secret-token-123";
+      if (req.headers.authorization !== `Bearer ${token}`) {
+        if (oauth) {
+          res.set("WWW-Authenticate", `Bearer resource_metadata="${mockRegistryBaseUrl}/.well-known/oauth-protected-resource/oauth-mcp"`);
+        }
         res.status(401).json({ error: "Unauthorized" });
         return;
       }
@@ -79,6 +90,69 @@ describe("Roxy MCP Hub & Code Mode Gateway E2E", () => {
       });
       await mcp.connect(transport);
       await transport.handleRequest(req, res, req.body);
+    });
+
+    app.get("/.well-known/oauth-protected-resource/oauth-mcp", (_req, res) => {
+      res.json({
+        resource: `${mockRegistryBaseUrl}/oauth-mcp`,
+        authorization_servers: [mockRegistryBaseUrl],
+        scopes_supported: ["profile:read"],
+      });
+    });
+    app.get("/.well-known/oauth-authorization-server", (_req, res) => {
+      res.json({
+        issuer: mockRegistryBaseUrl,
+        authorization_endpoint: `${mockRegistryBaseUrl}/authorize`,
+        token_endpoint: `${mockRegistryBaseUrl}/token`,
+        registration_endpoint: `${mockRegistryBaseUrl}/register`,
+        response_types_supported: ["code"],
+        code_challenge_methods_supported: ["S256"],
+        token_endpoint_auth_methods_supported: ["none"],
+      });
+    });
+    app.post("/register", (req, res) => {
+      oauthClientRedirect = req.body.redirect_uris[0];
+      res.status(201).json({ ...req.body, client_id: "roxy-test-client" });
+    });
+    app.get("/authorize", (req, res) => {
+      if (
+        req.query.client_id !== "roxy-test-client" ||
+        req.query.redirect_uri !== oauthClientRedirect ||
+        req.query.code_challenge_method !== "S256" ||
+        req.query.scope !== "profile:read" ||
+        typeof req.query.code_challenge !== "string" ||
+        typeof req.query.state !== "string"
+      ) {
+        res.sendStatus(400);
+        return;
+      }
+      oauthConsentChallenge = req.query.code_challenge;
+      const redirect = new URL(oauthClientRedirect);
+      redirect.searchParams.set("code", "test-authorization-code");
+      redirect.searchParams.set("state", req.query.state);
+      res.redirect(redirect.toString());
+    });
+    app.post("/token", express.urlencoded({ extended: false }), (req, res) => {
+      const { client_id, grant_type, code, redirect_uri, code_verifier, refresh_token } = req.body;
+      if (client_id !== "roxy-test-client") {
+        res.status(400).json({ error: "invalid_client" });
+        return;
+      }
+      if (
+        grant_type === "authorization_code" &&
+        code === "test-authorization-code" &&
+        redirect_uri === oauthClientRedirect &&
+        typeof code_verifier === "string" &&
+        crypto.createHash("sha256").update(code_verifier).digest("base64url") === oauthConsentChallenge
+      ) {
+        res.json({ access_token: oauthAccessToken, token_type: "Bearer", refresh_token: "test-refresh" });
+      } else if (grant_type === "refresh_token" && refresh_token === "test-refresh") {
+        oauthRefreshCount++;
+        oauthAccessToken = "refreshed-test-access";
+        res.json({ access_token: oauthAccessToken, token_type: "Bearer" });
+      } else {
+        res.status(400).json({ error: "invalid_grant" });
+      }
     });
 
     // Mock Official MCP Registry v0.1 endpoint on the same test HTTP server
@@ -150,8 +224,9 @@ describe("Roxy MCP Hub & Code Mode Gateway E2E", () => {
     // Seed fake local client configs (OpenCode JSONC with comments + Cursor JSON)
     const opencodeDir = path.join(fakeHomeDir, ".config", "opencode");
     fs.mkdirSync(opencodeDir, { recursive: true });
+    opencodeConfigPath = path.join(opencodeDir, "opencode.jsonc");
     fs.writeFileSync(
-      path.join(opencodeDir, "opencode.jsonc"),
+      opencodeConfigPath,
       `{
         // JSONC comment with URL https://opencode.ai/config.json
         "mcp": {
@@ -290,6 +365,7 @@ describe("Roxy MCP Hub & Code Mode Gateway E2E", () => {
     await client.connect(transport);
 
     try {
+      expect(client.getServerVersion()?.version).toBe(version);
       const toolsList = await client.listTools();
       expect(toolsList.tools.map((t) => t.name)).toEqual(["search", "execute"]);
       expect(toolsList.tools[0].description).toContain("calc (3 tools)");
@@ -496,6 +572,7 @@ describe("Roxy MCP Hub & Code Mode Gateway E2E", () => {
   });
 
   it("scans local AI client configs (JSONC), imports MCPs with secrets, and connects apps to Roxy with .roxy.bak backup", async () => {
+    const originalConfig = fs.readFileSync(opencodeConfigPath);
     const scanRes = await fetch(`${roxy.baseUrl}/api/clients/scan`);
     expect(scanRes.status).toBe(200);
     const scanData = (await scanRes.json()) as {
@@ -531,19 +608,15 @@ describe("Roxy MCP Hub & Code Mode Gateway E2E", () => {
     expect(importRes.status).toBe(201);
     const importBody = (await importRes.json()) as {
       servers: Array<{ namespace: string; status: string }>;
+      sourceEntriesKept: number;
       connectedClients: Array<{ clientId: string; backupPath: string | null }>;
     };
     expect(importBody.servers[0].status).toBe("connected");
     expect(importBody.connectedClients).toHaveLength(2);
+    expect(importBody.sourceEntriesKept).toBe(0);
 
-    // Verify backup was written and Roxy skips itself on subsequent scans!
-    const backupFile = path.join(
-      fakeHomeDir,
-      ".config",
-      "opencode",
-      "opencode.jsonc.roxy.bak"
-    );
-    expect(fs.existsSync(backupFile)).toBe(true);
+    const backupFile = `${opencodeConfigPath}.roxy.bak`;
+    expect(fs.readFileSync(backupFile)).toEqual(originalConfig);
 
     const rescan = await (await fetch(`${roxy.baseUrl}/api/clients/scan`)).json() as {
       clients: Array<{
@@ -557,6 +630,47 @@ describe("Roxy MCP Hub & Code Mode Gateway E2E", () => {
     expect(opencodeAfter.roxyConnected).toBe(true);
     expect(cursorAfter.roxyConnected).toBe(true);
     expect(opencodeAfter.servers[0].enabledInClient).toBe(false);
+
+    const reconnect = await fetch(`${roxy.baseUrl}/api/clients/connect`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ clientId: "opencode" }),
+    });
+    expect(reconnect.status).toBe(200);
+    expect(fs.readFileSync(backupFile)).toEqual(originalConfig);
+    fs.copyFileSync(backupFile, opencodeConfigPath);
+    expect(fs.readFileSync(opencodeConfigPath)).toEqual(originalConfig);
+  });
+
+  it("keeps an original server enabled when Roxy cannot connect and reuses the import on retry", async () => {
+    const cursorPath = path.join(fakeHomeDir, ".cursor", "mcp.json");
+    const originalConfig = JSON.stringify({
+      mcpServers: { "needs-token": { url: upstreamHttpUrl } },
+    });
+    fs.writeFileSync(cursorPath, originalConfig);
+
+    const importServer = async () => {
+      const response = await fetch(`${roxy.baseUrl}/api/clients/import`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          entryIds: ["cursor::needs-token"],
+          disableInSourceClient: true,
+        }),
+      });
+      expect(response.status).toBe(201);
+      return response.json() as Promise<{
+        servers: Array<{ id: string; status: string }>;
+        sourceEntriesKept: number;
+      }>;
+    };
+
+    const first = await importServer();
+    expect(first.servers[0].status).toBe("needs_auth");
+    expect(first.sourceEntriesKept).toBe(1);
+    const retry = await importServer();
+    expect(retry.servers[0].id).toBe(first.servers[0].id);
+    expect(fs.readFileSync(cursorPath, "utf8")).toBe(originalConfig);
   });
 
   it("searches Official MCP Registry (filtering deleted, defaulting to Remote) and installs with header template variables", async () => {
@@ -640,5 +754,54 @@ describe("Roxy MCP Hub & Code Mode Gateway E2E", () => {
     const expectedOrigin = new URL(roxy.baseUrl).origin;
     expect(cbHtml).toContain(JSON.stringify(expectedOrigin));
     expect(cbHtml).not.toContain('postMessage({ type: "roxy-oauth-complete", ok: false }, "*")');
+  });
+
+  it("discovers OAuth metadata, registers, completes PKCE, and refreshes an expired token", async () => {
+    const serverResponse = await fetch(`${roxy.baseUrl}/api/servers`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "OAuth Profile",
+        namespace: "oauth-profile",
+        transport: "streamable-http",
+        url: `${mockRegistryBaseUrl}/oauth-mcp`,
+      }),
+    });
+    expect(serverResponse.status).toBe(201);
+    const { server } = await serverResponse.json() as { server: { id: string; status: string } };
+    expect(server.status).toBe("needs_auth");
+
+    const oauthStart = await fetch(`${roxy.baseUrl}/api/servers/${server.id}/oauth/start`, { method: "POST" });
+    expect(oauthStart.status).toBe(200);
+    const auth = await oauthStart.json() as { status: string; authorizationUrl: string };
+    expect(auth.status).toBe("redirect");
+    const callback = await fetch(auth.authorizationUrl);
+    expect(callback.status).toBe(200);
+    expect(await callback.text()).toContain('type: "roxy-oauth-complete", ok: true');
+
+    const callProfile = async () => {
+      const response = await fetch(`${roxy.baseUrl}/api/playground/execute`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code: 'return await tools["oauth-profile"]["get-profile"]({ userId: "oauth-user" });',
+        }),
+      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        ok: true,
+        result: { userId: "oauth-user", authenticated: true },
+      });
+    };
+
+    await callProfile();
+    expect(oauthRefreshCount).toBe(0);
+    oauthAccessToken = "expired-test-access";
+    await callProfile();
+    expect(oauthRefreshCount).toBe(1);
+    expect(roxy.manager.db.getCredentials(server.id).oauthTokens).toMatchObject({
+      access_token: "refreshed-test-access",
+      refresh_token: "test-refresh",
+    });
   });
 });

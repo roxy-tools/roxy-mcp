@@ -135,6 +135,13 @@ export function AddServerModal({
       if (res.connectedClients.length > 0) {
         parts.push(`connected ${res.connectedClients.length} app(s) to Roxy`);
       }
+      if (res.sourceEntriesKept > 0) {
+        notify(
+          `${parts.join(" & ")}. Left ${res.sourceEntriesKept} entries enabled in their original clients.`,
+          "error"
+        );
+        return;
+      }
       notify(`${parts.join(" & ")}!`);
     } catch (err: unknown) {
       notify(err instanceof Error ? err.message : String(err), "error");
@@ -457,9 +464,8 @@ export function AddServerModal({
                   className="h-4 w-4 accent-emerald-500 cursor-pointer"
                 />
                 <span>
-                  Also disable/remove imported MCPs from the original client
-                  config (a <code className="text-zinc-200">.roxy.bak</code>{" "}
-                  backup is saved automatically)
+                  Disable imported MCPs in the original client after they connect
+                  to Roxy. Roxy saves a config backup before each change.
                 </span>
               </label>
             )}

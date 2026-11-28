@@ -4,12 +4,13 @@ Thanks for contributing to **Roxy**!
 
 ## Development Setup
 
-Requires **Node.js >= 22.5** and `npm`.
+Requires **Node.js 22.13+ in the Node 22 series or Node.js 24+** and `npm`.
 
 ```bash
 git clone https://github.com/roxy-tools/roxy.git
 cd roxy
 npm install
+npm run build -w @roxy/core
 npm run dev
 ```
 

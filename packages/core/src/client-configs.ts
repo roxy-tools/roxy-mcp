@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { slugifyNamespace } from "./schema-to-ts.js";
 import type { AuthMethod, CreateServerInput, TransportType } from "./types.js";
 
@@ -482,17 +483,12 @@ export function scanLocalClientConfigs(
 export function resolveSelectedClientEntries(
   entryIds: string[],
   roxyBaseUrl: string,
-  options: {
-    disableInSourceClient?: boolean;
-    scanOptions?: ClientConfigScanOptions;
-  } = {}
-): { inputs: CreateServerInput[]; backupPaths: string[] } {
+  opts: ClientConfigScanOptions = {}
+): Map<SupportedClientId, ParsedEntryInternal[]> {
   const wanted = new Set(entryIds);
-  const specs = resolveClientSpecs(options.scanOptions);
-  const inputs: CreateServerInput[] = [];
-  const backupPaths: string[] = [];
+  const selected = new Map<SupportedClientId, ParsedEntryInternal[]>();
 
-  for (const spec of specs) {
+  for (const spec of resolveClientSpecs(opts)) {
     if (!fs.existsSync(spec.configPath)) continue;
     let root: Record<string, unknown>;
     try {
@@ -503,25 +499,10 @@ export function resolveSelectedClientEntries(
 
     const { entries } = extractEntriesFromRoot(spec.id, root, roxyBaseUrl);
     const matched = entries.filter((e) => wanted.has(e.entryId));
-    if (matched.length === 0) continue;
-
-    for (const m of matched) {
-      inputs.push(m.createInput);
-    }
-
-    if (options.disableInSourceClient) {
-      const backupPath = `${spec.configPath}.roxy.bak`;
-      fs.copyFileSync(spec.configPath, backupPath);
-      backupPaths.push(backupPath);
-
-      for (const m of matched) {
-        disableEntryInConfigObject(spec.id, root, m.key, m.projectScope);
-      }
-      fs.writeFileSync(spec.configPath, JSON.stringify(root, null, 2) + "\n", "utf8");
-    }
+    if (matched.length > 0) selected.set(spec.id, matched);
   }
 
-  return { inputs, backupPaths };
+  return selected;
 }
 
 function disableEntryInConfigObject(
@@ -573,23 +554,89 @@ export function connectClientAppToRoxy(
   roxyBaseUrl: string,
   opts: ClientConfigScanOptions = {}
 ): { configPath: string; backupPath: string | null } {
-  const spec = resolveClientSpecs(opts).find((s) => s.id === clientId);
+  const { configPath, backupPath } = updateClientAppConfig(clientId, roxyBaseUrl, {
+    connect: true,
+    scanOptions: opts,
+  });
+  return { configPath, backupPath };
+}
+
+export function updateClientAppConfig(
+  clientId: SupportedClientId,
+  roxyBaseUrl: string,
+  options: {
+    connect: boolean;
+    disableEntries?: ParsedEntryInternal[];
+    scanOptions?: ClientConfigScanOptions;
+  }
+): { configPath: string; backupPath: string | null; disabledCount: number } {
+  const spec = resolveClientSpecs(options.scanOptions).find((s) => s.id === clientId);
   if (!spec) {
     throw new Error(`Unsupported client ID: ${clientId}`);
   }
 
-  const mcpUrl = `${roxyBaseUrl.replace(/\/+$/, "")}/mcp`;
-  let root: Record<string, unknown> = {};
-  let backupPath: string | null = null;
+  const { configPath } = spec;
+  const exists = fs.existsSync(configPath);
+  const targetPath = exists ? fs.realpathSync(configPath) : configPath;
+  const original = exists ? fs.readFileSync(targetPath) : null;
+  const root = original ? parseJsoncObject(original.toString("utf8")) : {};
+  const before = JSON.stringify(root);
+  let disabledCount = 0;
 
-  if (fs.existsSync(spec.configPath)) {
-    backupPath = `${spec.configPath}.roxy.bak`;
-    fs.copyFileSync(spec.configPath, backupPath);
-    root = parseJsoncObject(fs.readFileSync(spec.configPath, "utf8"));
-  } else {
-    fs.mkdirSync(path.dirname(spec.configPath), { recursive: true });
+  if (options.disableEntries?.length) {
+    const { entries } = extractEntriesFromRoot(clientId, root, roxyBaseUrl);
+    const importedEntries = new Map(
+      options.disableEntries.map((entry) => [entry.entryId, entry])
+    );
+    for (const entry of entries) {
+      if (isDeepStrictEqual(entry, importedEntries.get(entry.entryId))) {
+        disableEntryInConfigObject(clientId, root, entry.key, entry.projectScope);
+        disabledCount++;
+      }
+    }
   }
 
+  if (options.connect) {
+    setRoxyEntry(clientId, root, `${roxyBaseUrl.replace(/\/+$/, "")}/mcp`);
+  }
+  if (JSON.stringify(root) === before) {
+    return { configPath, backupPath: null, disabledCount };
+  }
+
+  const targetDir = path.dirname(targetPath);
+  fs.mkdirSync(targetDir, { recursive: true });
+  const tempDir = fs.mkdtempSync(path.join(targetDir, ".roxy-"));
+  const tempFile = path.join(tempDir, "config");
+  try {
+    const mode = original ? fs.statSync(targetPath).mode & 0o777 : 0o600;
+    fs.writeFileSync(tempFile, JSON.stringify(root, null, 2) + "\n", { mode });
+    fs.chmodSync(tempFile, mode);
+    const backupPath = original ? backupClientConfig(configPath, original) : null;
+    fs.renameSync(tempFile, targetPath);
+    return { configPath, backupPath, disabledCount };
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+}
+
+function backupClientConfig(configPath: string, contents: Buffer): string {
+  const base = `${configPath}.roxy.bak`;
+  for (let index = 0; ; index++) {
+    const backupPath = index === 0 ? base : `${base}.${index}`;
+    try {
+      fs.writeFileSync(backupPath, contents, { flag: "wx", mode: 0o600 });
+      return backupPath;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+  }
+}
+
+function setRoxyEntry(
+  clientId: SupportedClientId,
+  root: Record<string, unknown>,
+  mcpUrl: string
+): void {
   switch (clientId) {
     case "opencode": {
       if (!root.$schema) {
@@ -636,9 +683,6 @@ export function connectClientAppToRoxy(
       break;
     }
   }
-
-  fs.writeFileSync(spec.configPath, JSON.stringify(root, null, 2) + "\n", "utf8");
-  return { configPath: spec.configPath, backupPath };
 }
 
 function ensureSubMap(

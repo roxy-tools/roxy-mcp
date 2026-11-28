@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { isDeepStrictEqual } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import {
   StdioClientTransport,
@@ -11,6 +12,7 @@ import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
 import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { version } from "../package.json";
 import { RoxyDatabase } from "./db.js";
 import { OAuthCoordinator, type RoxyOAuthProvider } from "./oauth.js";
 import {
@@ -75,13 +77,16 @@ export class McpHubManager extends EventEmitter implements ToolProvider {
   public readonly oauth: OAuthCoordinator;
   private readonly sessions = new Map<string, ActiveSession>();
   private publicBaseUrl: string;
+  private readonly clientVersion: string;
 
   constructor(options: {
     dataDir: string;
     publicBaseUrl?: string;
     secretKey?: string;
+    clientVersion?: string;
   }) {
     super();
+    this.clientVersion = options.clientVersion ?? version;
     this.publicBaseUrl = (options.publicBaseUrl ?? "http://localhost:4123").replace(
       /\/+$/,
       ""
@@ -317,7 +322,7 @@ export class McpHubManager extends EventEmitter implements ToolProvider {
       }
 
       const client = new Client(
-        { name: "roxy-mcp-hub", version: "0.1.0" },
+        { name: "roxy-mcp-hub", version: this.clientVersion },
         { capabilities: {} }
       );
 
@@ -521,6 +526,37 @@ export class McpHubManager extends EventEmitter implements ToolProvider {
       return this.connectServer(created.id, workspaceId);
     }
     return this.buildServerState(created, workspaceId);
+  }
+
+  async importClientServer(input: CreateServerInput): Promise<McpServerState> {
+    const authMethod = input.authMethod ?? "none";
+    const existing = this.db.listServers().find((server) => {
+      const matchesAuth = server.authMethod === authMethod ||
+        (server.authMethod === "oauth" && authMethod === "none");
+      if (
+        !server.enabled ||
+        server.name !== input.name.trim() ||
+        server.transport !== input.transport ||
+        !matchesAuth ||
+        server.command !== (input.command ?? null) ||
+        server.cwd !== (input.cwd ?? null) ||
+        server.url !== (input.url ?? null) ||
+        !isDeepStrictEqual(server.args, input.args ?? [])
+      ) {
+        return false;
+      }
+      const stored = this.db.getCredentials(server.id);
+      return (
+        stored.bearerToken === input.credentials?.bearerToken &&
+        isDeepStrictEqual(stored.env ?? {}, input.credentials?.env ?? {}) &&
+        isDeepStrictEqual(stored.headers ?? {}, input.credentials?.headers ?? {})
+      );
+    });
+    if (!existing) return this.addServer(input);
+
+    const state = this.buildServerState(existing);
+    if (state.status === "connected" || state.status === "connecting") return state;
+    return this.connectServer(existing.id);
   }
 
   async importMcpServersJson(

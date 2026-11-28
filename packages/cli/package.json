@@ -5,12 +5,12 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/roxy-tools/roxy.git",
+    "url": "https://github.com/roxy-tools/roxy-mcp.git",
     "directory": "packages/cli"
   },
-  "homepage": "https://github.com/roxy-tools/roxy#readme",
+  "homepage": "https://github.com/roxy-tools/roxy-mcp#readme",
   "bugs": {
-    "url": "https://github.com/roxy-tools/roxy/issues"
+    "url": "https://github.com/roxy-tools/roxy-mcp/issues"
   },
   "keywords": [
     "mcp",

@@ -7,8 +7,8 @@ Thanks for contributing to **Roxy**!
 Requires **Node.js 22.13+ in the Node 22 series or Node.js 24+** and `npm`.
 
 ```bash
-git clone https://github.com/roxy-tools/roxy.git
-cd roxy
+git clone https://github.com/roxy-tools/roxy-mcp.git
+cd roxy-mcp
 npm install
 npm run build -w @roxy/core
 npm run dev

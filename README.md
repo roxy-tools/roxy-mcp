@@ -47,8 +47,8 @@ Use Node.js **22.13 or newer in the Node 22 series**, or **23.4 or newer**. Roxy
 
 ### Option 1: Run from Source (Git Clone)
 ```bash
-git clone https://github.com/roxy-tools/roxy.git
-cd roxy
+git clone https://github.com/roxy-tools/roxy-mcp.git
+cd roxy-mcp
 npm install
 npm run build
 npm start

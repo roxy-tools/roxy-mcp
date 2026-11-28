@@ -1,6 +1,6 @@
 {
   "name": "roxy-mcp",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Roxy — Local Open-Source MCP Hub with Code Mode",
   "license": "MIT",
   "repository": {
@@ -8,7 +8,7 @@
     "url": "https://github.com/roxy-tools/roxy-mcp.git",
     "directory": "packages/cli"
   },
-  "homepage": "https://github.com/roxy-tools/roxy-mcp#readme",
+  "homepage": "https://roxy.tools",
   "bugs": {
     "url": "https://github.com/roxy-tools/roxy-mcp/issues"
   },
